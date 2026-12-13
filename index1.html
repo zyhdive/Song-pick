@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>點歌</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#fafaf7;--fg:#1c1c1a;--mut:#6b6b66;--card:#fff;--line:#e3e2dc;--acc:#1a7f45;--accfg:#fff;--warn:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#151514;--fg:#efeee9;--mut:#a09f98;--card:#1f1f1d;--line:#34332f;--acc:#3ecf7a;--accfg:#08210f;--warn:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
+.wrap{display:grid;grid-template-columns:290px 1fr;gap:16px;max-width:980px;margin:0 auto;padding:16px}
+.wrap.adm{grid-template-columns:1fr;max-width:640px}
+aside{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;align-self:start;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+.adm aside{position:static;max-height:none}
+@media(max-width:720px){.wrap{grid-template-columns:1fr}aside{position:static;max-height:40vh}}
+h1{font-size:20px;margin:0 0 4px}h3{font-size:15px;margin:0 0 8px}
+.mut{color:var(--mut);font-size:13px}
+.sub{border-top:1px solid var(--line);padding:8px 0;display:flex;flex-direction:column;gap:2px}
+.sub:first-child{border-top:0}
+.ask{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
+.ask input{width:110px;margin:0!important;padding:4px 8px!important}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:8px 14px;cursor:pointer}
+button.pri{background:var(--acc);color:var(--accfg);border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+button.del{color:var(--warn);border-color:var(--warn);padding:3px 10px;font-size:13px;align-self:flex-start;margin-top:4px}
+input{width:100%;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:4px 0 12px}
+#msg{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:20px;font-size:14px;z-index:9;max-width:90vw;text-align:center}
+.res{display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:6px;margin:6px 0}.res img{width:80px;height:45px;object-fit:cover;border-radius:6px;flex:none}.res div{min-width:0;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap" id="w">
+  <aside>
+    <h3>已送出的歌曲（<span id="cnt">0</span>）</h3>
+    <div class="mut" id="adm" hidden>管理者後台：依送出時間排序，可直接刪除。</div>
+    <button id="out" hidden style="margin-bottom:8px">登出</button>
+    <div id="subs"><p class="mut">載入中…</p></div>
+  </aside>
+  <main>
+    <h1>🎵 點歌</h1>
+    <p class="mut" id="note">輸入你想點的歌，送出後左側清單會立刻更新。</p>
+    <section id="form">
+      <div id="yt" hidden>
+        <label class="mut">用 YouTube 搜尋（選填）</label>
+        <div style="display:flex;gap:6px;margin:4px 0 8px"><input id="q" placeholder="歌名或歌手" style="flex:1;margin:0"><button id="qs">搜尋</button></div>
+        <div id="rs"></div><div class="mut" id="sel" style="margin-bottom:10px"></div>
+      </div>
+      <label class="mut">歌名</label><input id="t" maxlength="80">
+      <label class="mut">歌手</label><input id="a" maxlength="60">
+      <label class="mut">刪除密碼（5 位數字，00000–99999）</label>
+      <input id="c" inputmode="numeric" maxlength="5" autocomplete="off">
+      <p class="mut" style="margin-top:-6px">請記住這組數字：只要輸入正確密碼，任何人都能刪除這首歌。</p>
+      <label class="mut">你的名字（選填）</label><input id="n" maxlength="30">
+      <button class="pri" id="go">送出</button>
+    </section>
+    <section id="login" hidden>
+      <h3>管理員登入</h3>
+      <input id="em" type="email" placeholder="信箱" autocomplete="username">
+      <input id="pw" type="password" placeholder="密碼" autocomplete="current-password">
+      <button class="pri" id="li">登入</button>
+    </section>
+  </main>
+</div>
+<div id="msg" hidden></div>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getFirestore,collection,doc,query,orderBy,onSnapshot,writeBatch,updateDoc,deleteDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+
+// ⚠️ 把 Firebase 網頁應用程式的設定貼在這裡（教學步驟 3）
+const cfg={apiKey:"AIzaSyDBDe4tEz0FaBerUN6P-qaa29yA3PM9s0o",authDomain:"zyhdive.firebaseapp.com",projectId:"zyhdive",appId:"1:864123739623:web:215800e30ecd8e89337142"};
+
+const $=s=>document.querySelector(s);
+function el(t,a={},...k){const e=document.createElement(t);for(const[x,v]of Object.entries(a)){if(x==='class')e.className=v;else if(x.startsWith('on'))e.addEventListener(x.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(x,v)}for(const c of k.flat())e.append(c);return e}
+let msgT;function toast(t){const m=$('#msg');m.textContent=t;m.hidden=false;clearTimeout(msgT);msgT=setTimeout(()=>m.hidden=true,3200)}
+const digits=v=>String(v).replace(/[^0-9]/g,'').slice(0,5);
+const ok5=v=>/^[0-9]{5}$/.test(v);
+const att=()=>{try{return JSON.parse(localStorage.getItem('sp_att'))||{}}catch(e){return{}}};
+const setAtt=o=>{try{localStorage.setItem('sp_att',JSON.stringify(o))}catch(e){}};
+const armed=new WeakSet();
+function twoStep(b,fn){b.addEventListener('click',()=>{if(armed.has(b)){fn();return}armed.add(b);b.textContent='再按一次確認刪除';setTimeout(()=>{armed.delete(b);b.textContent='刪除'},3000)})}
+
+let db,auth,subs=[],admin=false,adminMode=false,openId=null,draft='';
+
+async function tryDelete(s,code){
+  if(!ok5(code)){toast('請輸入 5 位數字（00000–99999）');return}
+  const all=att(),a=all[s.id]||{n:0,until:0};
+  if(a.until>Date.now()){toast(`這首歌的刪除已凍結，約 ${Math.ceil((a.until-Date.now())/60000)} 分鐘後可再試`);return}
+  try{
+    await updateDoc(doc(db,'requests',s.id),{deleted:true,deleteCode:code});
+    delete all[s.id];setAtt(all);openId=null;draft='';toast('已刪除');
+  }catch(e){
+    if(e.code==='permission-denied'){
+      const n=(a.n||0)+1;all[s.id]=n>10?{n:0,until:Date.now()+36e5}:{n,until:0};setAtt(all);
+      toast(n>10?'錯誤超過 10 次，這首歌的刪除凍結 1 小時':`密碼錯誤（已錯 ${n} 次）`);
+    }else toast('操作失敗，請稍後再試');
+  }
+}
+function renderSubs(){
+  const hadFocus=document.activeElement&&document.activeElement.id==='dc';
+  const box=$('#subs');box.replaceChildren();$('#cnt').textContent=subs.length;
+  if(!subs.length){box.append(el('p',{class:'mut'},'還沒有人送出'));return}
+  subs.forEach((s,i)=>{
+    const row=el('div',{class:'sub'},el('b',{},`${i+1}. ${s.title}`),el('div',{class:'mut'},s.artist||''));
+    if(/^[A-Za-z0-9_-]{11}$/.test(s.vid||''))row.append(el('a',{href:'https://www.youtube.com/watch?v='+s.vid,target:'_blank',rel:'noopener noreferrer',style:'font-size:13px;color:var(--acc)'},'▶ 在 YouTube 開啟'));
+    if(adminMode){
+      row.append(el('div',{class:'mut'},`${s.name||'匿名'} · ${new Date(s.t).toLocaleString('zh-TW',{hour12:false})}`));
+      const d=el('button',{class:'del'},'刪除');
+      twoStep(d,()=>deleteDoc(doc(db,'requests',s.id)).catch(()=>toast('刪除失敗')));row.append(d);
+    }else if(openId===s.id){
+      const inp=el('input',{id:'dc',inputmode:'numeric',maxlength:'5',placeholder:'5 位密碼',autocomplete:'off'});
+      inp.value=draft;inp.addEventListener('input',()=>{inp.value=digits(inp.value);draft=inp.value});
+      row.append(el('div',{class:'ask'},inp,el('button',{class:'del',onclick:()=>tryDelete(s,draft)},'確認刪除'),
+        el('button',{style:'padding:3px 10px;font-size:13px',onclick:()=>{openId=null;draft='';renderSubs()}},'取消')));
+    }else row.append(el('button',{class:'del',onclick:()=>{openId=s.id;draft='';renderSubs()}},'刪除'));
+    box.append(row);
+  });
+  if(hadFocus)$('#dc')?.focus();
+}
+function sync(){
+  const h=location.hash==='#admin';adminMode=admin&&h;
+  $('#w').classList.toggle('adm',adminMode);
+  $('#form').hidden=h;$('#login').hidden=!(h&&!admin);
+  $('#adm').hidden=!adminMode;$('#out').hidden=!adminMode;
+  document.title=adminMode?'點歌後台':'點歌';renderSubs();
+}
+addEventListener('hashchange',sync);
+$('#c').addEventListener('input',e=>{e.target.value=digits(e.target.value)});
+
+// ⚠️ 把 YouTube API 金鑰貼在這裡（留空則不顯示搜尋功能）
+const YT_KEY="AIzaSyD_N-RBA9-CqDaocAgfkLzmZA6pfXW48SE";
+let picked='';
+const dec=x=>new DOMParser().parseFromString(x,'text/html').documentElement.textContent;
+function clearPick(){picked='';$('#sel').textContent='';$('#rs').replaceChildren()}
+async function ytSearch(){
+  const q=$('#q').value.trim();if(!q)return;
+  const b=$('#qs');b.disabled=true;
+  try{
+    const r=await fetch('https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=5&q='+encodeURIComponent(q)+'&key='+YT_KEY);
+    const j=await r.json();
+    if(!r.ok){toast(j?.error?.errors?.[0]?.reason==='quotaExceeded'?'今日搜尋額度已用完，請手動輸入歌名與歌手':'搜尋失敗，請手動輸入歌名與歌手');return}
+    const box=$('#rs');box.replaceChildren();
+    if(!j.items?.length){box.append(el('p',{class:'mut'},'找不到結果'));return}
+    j.items.forEach(it=>{
+      const id=it.id?.videoId;if(!/^[A-Za-z0-9_-]{11}$/.test(id||''))return;
+      const title=dec(it.snippet.title),ch=dec(it.snippet.channelTitle).replace(/ - Topic$/,'');
+      box.append(el('button',{class:'res',onclick:()=>{picked=id;$('#t').value=title.slice(0,80);$('#a').value=ch.slice(0,60);$('#sel').textContent='已選：'+title;box.replaceChildren()}},
+        el('img',{src:`https://i.ytimg.com/vi/${id}/mqdefault.jpg`,alt:''}),el('div',{},el('b',{},title),el('div',{class:'mut'},ch))));
+    });
+  }catch(e){toast('搜尋失敗，請手動輸入歌名與歌手')}
+  finally{b.disabled=false}
+}
+if(YT_KEY){$('#yt').hidden=false;$('#qs').addEventListener('click',ytSearch);$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')ytSearch()})}
+
+if(!cfg.projectId){
+  $('#subs').replaceChildren(el('p',{class:'mut'},'尚未設定 Firebase，請依教學步驟 3 貼上設定。'));$('#go').disabled=true;
+}else{
+  const app=initializeApp(cfg);db=getFirestore(app);auth=getAuth(app);
+  onAuthStateChanged(auth,u=>{admin=!!u;sync()});
+  onSnapshot(query(collection(db,'requests'),orderBy('createdAt')),q=>{
+    subs=q.docs.map(d=>{const v=d.data();return{id:d.id,title:v.title,artist:v.artist,name:v.name,vid:v.vid||'',deleted:v.deleted,t:v.createdAt?.toMillis?.()||Date.now()}}).filter(s=>!s.deleted);
+    renderSubs();
+  },()=>toast('清單讀取失敗'));
+  $('#go').addEventListener('click',async()=>{
+    const title=$('#t').value.trim(),artist=$('#a').value.trim(),code=$('#c').value;
+    if(!title||!artist){toast('請填寫歌名與歌手');return}
+    if(!ok5(code)){toast('刪除密碼僅限 5 位數字（00000–99999）');return}
+    const b=$('#go');b.disabled=true;
+    try{
+      const ref=doc(collection(db,'requests')),bt=writeBatch(db);
+      bt.set(ref,{title,artist,name:$('#n').value.trim(),vid:picked,createdAt:serverTimestamp(),deleted:false});
+      bt.set(doc(db,'secrets',ref.id),{code});
+      await bt.commit();
+      $('#t').value='';$('#a').value='';$('#c').value='';clearPick();toast('已送出！請記住你的刪除密碼');
+    }catch(e){toast('送出失敗，請稍後再試')}
+    b.disabled=false;
+  });
+  $('#li').addEventListener('click',()=>signInWithEmailAndPassword(auth,$('#em').value.trim(),$('#pw').value).catch(()=>toast('登入失敗，請確認信箱與密碼')));
+  $('#out').addEventListener('click',()=>signOut(auth));
+}
+</script>
+</body>
+</html>
